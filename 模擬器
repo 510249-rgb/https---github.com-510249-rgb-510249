@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>科氏力 (Coriolis Force) 物理模擬器</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 0;
+      padding: 20px;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 10px; }
+    .container {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+    .canvas-box {
+      background: #1e293b;
+      padding: 15px;
+      border-radius: 12px;
+      text-align: center;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    canvas {
+      background: #020617;
+      border-radius: 50%;
+      border: 2px solid #334155;
+      margin-top: 10px;
+    }
+    .controls {
+      background: #1e293b;
+      padding: 15px 25px;
+      border-radius: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      align-items: center;
+      justify-content: center;
+      max-width: 720px;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      font-size: 0.9rem;
+    }
+    button {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    button:hover { background: #2563eb; }
+    button.reset { background: #64748b; }
+    button.reset:hover { background: #475569; }
+    .explanation {
+      max-width: 720px;
+      background: #1e293b;
+      padding: 15px 25px;
+      border-radius: 12px;
+      margin-top: 20px;
+      line-height: 1.6;
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>科氏力 (Coriolis Force) 雙視角物理模擬器</h1>
+
+  <div class="container">
+    <div class="canvas-box">
+      <div><strong>慣性座標系（外部上帝視角）</strong></div>
+      <small style="color:#94a3b8;">物體不受外力，沿絕對直線前進</small><br>
+      <canvas id="inertialCanvas" width="300" height="300"></canvas>
+    </div>
+    <div class="canvas-box">
+      <div><strong>旋轉座標系（圓盤上觀察者視角）</strong></div>
+      <small style="color:#94a3b8;">受假想「科氏力」作用，軌跡發生偏轉</small><br>
+      <canvas id="rotatingCanvas" width="300" height="300"></canvas>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="control-group">
+      <label>旋轉角速度 (ω): <span id="omegaVal">1.0</span> rad/s</label>
+      <input type="range" id="omega" min="-2.5" max="2.5" step="0.1" value="1.0">
+    </div>
+    <div class="control-group">
+      <label>發射初速度 (v): <span id="speedVal">80</span> px/s</label>
+      <input type="range" id="speed" min="30" max="150" step="5" value="80">
+    </div>
+    <button id="launchBtn">發射物體</button>
+    <button id="resetBtn" class="reset">清除軌跡</button>
+  </div>
+
+  <div class="explanation">
+    <strong>物理原理解析：</strong><br>
+    1. <strong>慣性視角（左圖）：</strong> 藍點代表跟著圓盤旋轉的目標，紅球從圓心朝目標發射。由於沒有水平外力，紅球在空間中走的是<strong>絕對直線</strong>。<br>
+    2. <strong>旋轉視角（右圖）：</strong> 當你站在旋轉的圓盤上觀察時，感覺自己是靜止的，反而看到紅球畫出一道弧線。當 ω &gt; 0（逆時針旋轉，如北半球）時，物體會向<strong>行進方向的右側</strong>偏轉；當 ω &lt; 0（順時針旋轉，如南半球）時，則向<strong>左側</strong>偏轉。
+  </div>
+
+  <script>
+    const iCanvas = document.getElementById('inertialCanvas');
+    const rCanvas = document.getElementById('rotatingCanvas');
+    const iCtx = iCanvas.getContext('2d');
+    const rCtx = rCanvas.getContext('2d');
+
+    const omegaSlider = document.getElementById('omega');
+    const speedSlider = document.getElementById('speed');
+    const omegaVal = document.getElementById('omegaVal');
+    const speedVal = document.getElementById('speedVal');
+
+    const R = 140; // 圓盤半徑
+    const CX = 150, CY = 150; // 畫布中心
+
+    let diskAngle = 0;
+    let ball = null; // { x, y, vx, vy, active }
+    let inertialPath = [];
+    let rotatingPath = [];
+    let lastTime = performance.now();
+
+    omegaSlider.oninput = () => omegaVal.textContent = parseFloat(omegaSlider.value).toFixed(1);
+    speedSlider.oninput = () => speedVal.textContent = speedSlider.value;
+
+    document.getElementById('launchBtn').onclick = () => {
+      const v = parseFloat(speedSlider.value);
+      // 朝向當前圓盤基準線 (diskAngle) 的方向發射
+      ball = {
+        x: 0,
+        y: 0,
+        vx: Math.cos(diskAngle) * v,
+        vy: Math.sin(diskAngle) * v,
+        active: true
+      };
+      inertialPath = [{ x: 0, y: 0 }];
+      rotatingPath = [{ x: 0, y: 0 }];
+    };
+
+    document.getElementById('resetBtn').onclick = () => {
+      ball = null;
+      inertialPath = [];
+      rotatingPath = [];
+    };
+
+    function drawGrid(ctx, angle) {
+      ctx.save();
+      ctx.translate(CX, CY);
+      ctx.rotate(angle);
+
+      // 繪製同心圓與十字參考線
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      for (let r = 45; r <= R; r += 45) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-R, 0); ctx.lineTo(R, 0);
+      ctx.moveTo(0, -R); ctx.lineTo(0, R);
+      ctx.stroke();
+
+      // 繪製圓盤邊緣的藍色參考目標點 (位於 0 弧度方向)
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(R - 8, 0, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawPath(ctx, path, color) {
+      if (path.length < 2) return;
+      ctx.save();
+      ctx.translate(CX, CY);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(path[0].x, path[0].y);
+      for (let i = 1; i < path.length; i++) {
+        ctx.lineTo(path[i].x, path[i].y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function loop(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      // Canvas Y軸向下，因此逆時針旋轉對應負角度變化
+      const omega = -parseFloat(omegaSlider.value);
+      diskAngle += omega * dt;
+
+      if (ball && ball.active) {
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+
+        // 記錄慣性座標軌跡
+        inertialPath.push({ x: ball.x, y: ball.y });
+
+        // 將慣性座標反向旋轉 diskAngle，轉換為旋轉座標系位置
+        const cosA = Math.cos(-diskAngle);
+        const sinA = Math.sin(-diskAngle);
+        const rx = ball.x * cosA - ball.y * sinA;
+        const ry = ball.x * sinA + ball.y * cosA;
+        rotatingPath.push({ x: rx, y: ry });
+
+        // 超出圓盤邊界則停止運動
+        if (Math.hypot(ball.x, ball.y) >= R) {
+          ball.active = false;
+        }
+      }
+
+      // 清空畫布
+      iCtx.clearRect(0, 0, 300, 300);
+      rCtx.clearRect(0, 0, 300, 300);
+
+      // 1. 繪製慣性視角 (圓盤在轉，軌跡是直線)
+      drawGrid(iCtx, diskAngle);
+      drawPath(iCtx, inertialPath, '#f43f5e');
+      if (inertialPath.length > 0) {
+        const last = inertialPath[inertialPath.length - 1];
+        iCtx.fillStyle = '#f43f5e';
+        iCtx.beginPath();
+        iCtx.arc(CX + last.x, CY + last.y, 6, 0, Math.PI * 2);
+        iCtx.fill();
+      }
+
+      // 2. 繪製旋轉視角 (圓盤固定為 0 度，軌跡彎曲)
+      drawGrid(rCtx, 0);
+      drawPath(rCtx, rotatingPath, '#facc15');
+      if (rotatingPath.length > 0) {
+        const last = rotatingPath[rotatingPath.length - 1];
+        rCtx.fillStyle = '#facc15';
+        rCtx.beginPath();
+        rCtx.arc(CX + last.x, CY + last.y, 6, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
